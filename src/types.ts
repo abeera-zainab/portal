@@ -1,11 +1,12 @@
 export type Role = "admin" | "hr" | "team_lead" | "officer" | "employee";
 
-export type TeamId = "offensive" | "defensive" | "ops" | "product" | "hr";
+/** Id of a row in the team list (task_teams), e.g. "offensive". Admin and HR can add more. */
+export type TeamId = string;
 
 export type WorkMode = "wfh" | "remote";
 
-/** Check-ins after this time count as late. */
-export type LateUntil = "09:30";
+/** "HH:MM": check-ins after this time count as late. The default is 09:30. */
+export type LateUntil = string;
 
 export interface Person {
   userId: string;
@@ -18,7 +19,7 @@ export interface Person {
   teams?: TeamId[];
   active?: boolean;
   joined?: string;
-  /** Legacy per-person field; attendance uses the shared 09:30 cutoff. */
+  /** This person's late cutoff, set by an admin. Missing means the 09:30 default. */
   lateUntil?: LateUntil;
   /** Legacy field; individual late exemptions are no longer supported. */
   lateAllowed?: boolean;
@@ -109,6 +110,8 @@ export interface TaskActivity {
 export interface TaskTeam {
   id: string;
   name: string;
+  /** Archived teams take no new members but keep their name on old records. */
+  archived?: boolean;
 }
 
 export interface PublicHoliday {

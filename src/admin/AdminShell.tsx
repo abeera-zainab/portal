@@ -15,6 +15,7 @@ import {
   ReportIcon,
   SideLink,
   TasksIcon,
+  TeamIcon,
 } from "../ShellChrome";
 import { logout, useSession } from "../store";
 import { AttendanceList } from "./AttendanceList";
@@ -22,6 +23,7 @@ import { AttendanceReport } from "./AttendanceReport";
 import { Dashboard } from "./Dashboard";
 import { HolidayManagement } from "./HolidayManagement";
 import { UserDetail } from "./PersonDetail";
+import { TeamManagement } from "./TeamManagement";
 import { UserManagement } from "./UserManagement";
 
 export function AdminShell() {
@@ -56,6 +58,9 @@ export function AdminShell() {
           <SideLink to="/users" icon={<PeopleIcon />}>
             User management
           </SideLink>
+          <SideLink to="/teams" icon={<TeamIcon />}>
+            Teams
+          </SideLink>
           <SideLink to="/leave" end icon={<LeaveIcon />}>
             Leave
           </SideLink>
@@ -86,6 +91,7 @@ export function AdminShell() {
             <Route path="/my-attendance" element={<AttendanceReport mine />} />
             <Route path="/users/:userId" element={<UserDetail backTo="/users" backLabel="← Back to users" />} />
             <Route path="/users" element={<UserManagement />} />
+            <Route path="/teams" element={<TeamManagement />} />
             <Route path="/attendance" element={<AttendanceList />} />
             <Route path="/attendance/:userId" element={<AttendanceReport />} />
             <Route path="/holidays" element={<HolidayManagement />} />

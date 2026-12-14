@@ -2,7 +2,7 @@ import { useMemo } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { Bar, BarChart, CartesianGrid, Cell, Legend, Pie, PieChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import type { Person } from "../types";
-import { TEAMS, isTaskAssignable, personTeams, sharesTeam, useDatabase, visibleTasks } from "../store";
+import { allTeams, isTaskAssignable, personTeams, sharesTeam, useDatabase, visibleTasks } from "../store";
 import { sortTasks, summarizeTasks, tasksByPerson, tasksByTeam } from "./taskStats";
 import { DueDate, PriorityBadge, StatusBadge } from "./TaskUi";
 
@@ -22,7 +22,9 @@ export function TaskOverviewCard({ person }: { person: Person }) {
   const db = useDatabase();
   const navigate = useNavigate();
   const admin = person.role === "admin";
-  const teams = admin ? (db.taskTeams.length ? db.taskTeams : TEAMS) : personTeams(person).map((id) => TEAMS.find((team) => team.id === id) ?? { id, name: id });
+  const teams = admin
+    ? allTeams(db)
+    : personTeams(person).map((id) => allTeams(db).find((team) => team.id === id) ?? { id, name: id });
 
   const scope = useMemo(() => {
     const tasks = visibleTasks(person, db.tasks, db.people);

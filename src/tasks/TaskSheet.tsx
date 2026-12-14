@@ -3,7 +3,7 @@ import type { KeyboardEvent } from "react";
 import { Link } from "react-router-dom";
 import type { Person, Task, TaskComment, TaskCommentKind, TaskStatus, TaskTeam } from "../types";
 import {
-  TEAMS,
+  allTeams,
   SHEET_START_DAY,
   addSheetDay,
   canAddSheetDay,
@@ -42,7 +42,7 @@ const sheetTeam = (task: Task, assignee: Person | undefined) => taskTeam(task, a
 
 /** Groups tasks by team then owner and works out the merged-cell spans, like the spreadsheet. */
 export const buildSheetRows = (tasks: Task[], people: Person[], taskTeams: TaskTeam[] = []): SheetRow[] => {
-  const catalog = taskTeams.length ? taskTeams : TEAMS;
+  const catalog = taskTeams.length ? taskTeams : allTeams();
   const order = new Map<string, number>(catalog.map((team, index) => [team.id, index]));
   order.set("none", catalog.length);
   const decorated = sortTasks(tasks).map((task) => {

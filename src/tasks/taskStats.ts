@@ -1,5 +1,5 @@
 import type { Person, Task, TaskPriority, TaskStatus } from "../types";
-import { TEAMS, isTaskOverdue, taskTeam, todayKey } from "../store";
+import { allTeams, isTaskOverdue, taskTeam, todayKey } from "../store";
 
 export const TASK_STATUSES: TaskStatus[] = ["open", "in_progress", "done"];
 export const TASK_PRIORITIES: TaskPriority[] = ["high", "medium", "low"];
@@ -113,7 +113,7 @@ export interface TeamTaskRow {
 export function tasksByTeam(
   tasks: Task[],
   people: Person[],
-  teams: { id: string; name: string }[] = TEAMS
+  teams: { id: string; name: string }[] = allTeams()
 ): TeamTaskRow[] {
   const today = todayKey();
   return teams.map((item) => {

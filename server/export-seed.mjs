@@ -94,8 +94,8 @@ for (const l of leave.rows) {
   lines.push(row("leave_requests", leaveCols, leaveCols.map((col) => l[col]), "ON CONFLICT (id) DO NOTHING"));
 }
 
-const taskTeams = await client.query(`SELECT id, name, added_by, created_at FROM task_teams ORDER BY created_at, name`);
-const taskTeamCols = ["id", "name", "added_by", "created_at"];
+const taskTeams = await client.query(`SELECT id, name, added_by, created_at, archived FROM task_teams ORDER BY created_at, name`);
+const taskTeamCols = ["id", "name", "added_by", "created_at", "archived"];
 for (const t of taskTeams.rows) {
   lines.push(row("task_teams", taskTeamCols, taskTeamCols.map((col) => t[col]), "ON CONFLICT (id) DO NOTHING"));
 }

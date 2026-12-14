@@ -4,7 +4,7 @@ import { Bar, BarChart, CartesianGrid, Legend, ResponsiveContainer, Tooltip, XAx
 import type { Person } from "../types";
 import { PeriodChart } from "../PeriodChart";
 import type { PeriodBar } from "../PeriodChart";
-import { TEAMS, canAssignTasks, hasLeadRights, isTaskAssignable, personTeams, sharesTeam, taskTeam, useDatabase, visibleTasks } from "../store";
+import { allTeams, canAssignTasks, hasLeadRights, isTaskAssignable, personTeams, sharesTeam, taskTeam, useDatabase, visibleTasks } from "../store";
 import { summarizeTasks, taskTrend, tasksByPerson, tasksByTeam } from "./taskStats";
 import { TaskList } from "./TaskList";
 
@@ -46,10 +46,10 @@ export function TaskAnalytics({ person }: { person: Person }) {
     });
   }, [db.tasks, db.people, person, admin]);
 
-  const teams = admin ? TEAMS.map((team) => team.id) : personTeams(person);
+  const teams = admin ? allTeams(db).map((team) => team.id) : personTeams(person);
   const summary = useMemo(() => summarizeTasks(scope), [scope]);
   const byTeam = useMemo(() => {
-    const catalog = db.taskTeams.length ? db.taskTeams : TEAMS;
+    const catalog = db.taskTeams.length ? db.taskTeams : allTeams();
     if (admin) return tasksByTeam(scope, db.people, catalog);
     const allowed = new Set<string>(teams);
     for (const task of scope) {
@@ -243,7 +243,7 @@ export function TaskAnalytics({ person }: { person: Person }) {
                       row.person.name
                     )}
                   </td>
-                  {admin ? <td>{personTeams(row.person).map((team) => TEAMS.find((item) => item.id === team)?.name ?? team).join(", ") || "—"}</td> : null}
+                  {admin ? <td>{personTeams(row.person).map((team) => allTeams(db).find((item) => item.id === team)?.name ?? team).join(", ") || "—"}</td> : null}
                   <td>{row.assigned}</td>
                   <td>{row.open}</td>
                   <td>{row.inProgress}</td>

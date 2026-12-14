@@ -1,12 +1,16 @@
 import { useEffect, useMemo, useState } from "react";
-import type { FormEvent } from "react";
+import type { FormEvent, KeyboardEvent } from "react";
 import { Link, useParams } from "react-router-dom";
 import type { Person, WorkMode } from "../types";
 import { PersonTasksCard } from "../tasks/TaskCards";
 import {
+  LATE_UNTIL_MAX,
+  LATE_UNTIL_MIN,
   attendanceHref,
   attendanceStatus,
   canReceiveReports,
+  formatLateUntil,
+  hasCustomLateUntil,
   hasLeadRights,
   hasOfficerRank,
   hasTeamLeadRank,
@@ -20,6 +24,7 @@ import {
   lateUntilOf,
   setPersonActive,
   setPersonTags,
+  setCheckInTime,
   setReportsTo,
   setWorkMode,
   reportingTitle,
@@ -236,6 +241,17 @@ function AccountCard({ person }: { person: Person }) {
     }
   };
 
+  const changeLateUntil = async (value: string) => {
+    try {
+      setError("");
+      await setCheckInTime([person.userId], value);
+      setSaved(`Check-in time set to ${formatLateUntil(value)}.`);
+    } catch (err) {
+      setSaved("");
+      setError(err instanceof Error ? err.message : "Could not change the check-in time.");
+    }
+  };
+
   const save = async (event: FormEvent) => {
     event.preventDefault();
     if (password && password !== confirm) {
@@ -328,6 +344,21 @@ function AccountCard({ person }: { person: Person }) {
               : "—"}
           </dd>
         </div>
+        {person.role === "admin" ? null : (
+          <div>
+            <dt>Late after</dt>
+            <dd>
+              {session?.role === "admin" ? (
+                <LateUntilCell person={person} onSave={(value) => void changeLateUntil(value)} />
+              ) : (
+                <>
+                  {formatLateUntil(lateUntilOf(person))}
+                  {hasCustomLateUntil(person) ? <span className="muted"> (custom)</span> : null}
+                </>
+              )}
+            </dd>
+          </div>
+        )}
         <div>
           <dt>Status</dt>
           <dd>
@@ -440,5 +471,42 @@ export function UserDetail({ backTo, backLabel }: { backTo: string; backLabel: s
       <PersonAdjust person={person} />
       <PersonTasksCard person={person} viewer={session} />
     </section>
+  );
+}
+
+/** A time input that saves when it loses focus or on Enter, so half-typed times are never sent. */
+export function LateUntilCell({ person, onSave }: { person: Person; onSave: (value: string) => void }) {
+  const saved = lateUntilOf(person);
+  const [draft, setDraft] = useState(saved);
+  const [lastSaved, setLastSaved] = useState(saved);
+  if (saved !== lastSaved) {
+    setLastSaved(saved);
+    setDraft(saved);
+  }
+  const commit = () => {
+    if (!draft) {
+      setDraft(saved);
+      return;
+    }
+    if (draft !== saved) onSave(draft);
+  };
+  const onKey = (event: KeyboardEvent<HTMLInputElement>) => {
+    if (event.key === "Enter") event.currentTarget.blur();
+    if (event.key === "Escape") setDraft(saved);
+  };
+  return (
+    <div className={hasCustomLateUntil(person) ? "late-until custom" : "late-until"}>
+      <input
+        type="time"
+        min={LATE_UNTIL_MIN}
+        max={LATE_UNTIL_MAX}
+        value={draft}
+        aria-label={`Late after, for ${person.name}`}
+        title={hasCustomLateUntil(person) ? "Custom check-in time" : "Default check-in time"}
+        onChange={(event) => setDraft(event.target.value)}
+        onBlur={commit}
+        onKeyDown={onKey}
+      />
+    </div>
   );
 }

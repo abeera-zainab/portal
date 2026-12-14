@@ -241,6 +241,16 @@ await pool.query(`
   WHERE team IS NOT NULL AND team <> '' AND team NOT IN (SELECT id FROM task_teams)
 `);
 
+// task_teams is the single team list: people are put on these teams, and tasks are filed under them.
+// Admin and HR create teams and set their members. Archived teams keep their name on old records.
+await pool.query(`ALTER TABLE task_teams ADD COLUMN IF NOT EXISTS archived BOOLEAN NOT NULL DEFAULT FALSE`);
+await pool.query(`
+  INSERT INTO task_teams (id, name)
+  SELECT DISTINCT t, t FROM people, unnest(teams) AS t
+  WHERE t IS NOT NULL AND t <> '' AND t NOT IN (SELECT id FROM task_teams)
+  ON CONFLICT DO NOTHING
+`);
+
 // Task sheet columns start on 13 Oct 2026. Move older review dates and entries onto that day.
 const SHEET_START_DAY = "2026-10-13";
 await pool.query(`INSERT INTO sheet_days (day) VALUES ($1::date) ON CONFLICT (day) DO NOTHING`, [SHEET_START_DAY]);
@@ -321,21 +331,37 @@ if (existsSync(seedPath)) {
   }
 }
 
-// Keep legacy per-person cutoff fields aligned with the shared attendance policy.
 await pool.query(`
   INSERT INTO people (user_id, name, username, email, password, role, team, teams, active, joined, late_allowed, late_until)
   VALUES ('PSS018', 'Umer Javed', 'umer_javed', 'umerjaved@local.pss', '123123123', 'employee', 'ops', ARRAY['ops']::text[], TRUE, CURRENT_DATE, FALSE, '09:30')
-  ON CONFLICT (user_id) DO UPDATE SET
-    name = EXCLUDED.name,
-    late_until = '09:30',
-    late_allowed = FALSE
+  ON CONFLICT (user_id) DO UPDATE SET name = EXCLUDED.name
 `);
-await pool.query(`UPDATE people SET late_until = '09:30', late_allowed = FALSE`);
+// Each person has their own late cutoff (people.late_until), set by an admin. Anything missing or malformed
+// falls back to the shared default.
+await pool.query(`UPDATE people SET late_allowed = FALSE`);
 
 const DEFAULT_LATE_UNTIL = "09:30";
-const lateCutoffAt = (when) => {
+const LATE_UNTIL_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
+const LATE_UNTIL_MIN = "06:00";
+const LATE_UNTIL_MAX = "14:00";
+await pool.query(
+  `UPDATE people SET late_until = $1 WHERE late_until IS NULL OR late_until !~ '^([01][0-9]|2[0-3]):[0-5][0-9]$'`,
+  [DEFAULT_LATE_UNTIL]
+);
+
+/** A valid check-in cutoff ("HH:MM" between 06:00 and 14:00), or null. */
+const parseLateUntil = (value) => {
+  const text = String(value ?? "").trim();
+  if (!LATE_UNTIL_RE.test(text)) return null;
+  if (text < LATE_UNTIL_MIN || text > LATE_UNTIL_MAX) return null;
+  return text;
+};
+
+const lateUntilOfRow = (row) => (row && LATE_UNTIL_RE.test(String(row.late_until || "")) ? row.late_until : DEFAULT_LATE_UNTIL);
+
+const lateCutoffAt = (when, lateUntil = DEFAULT_LATE_UNTIL) => {
   const cutoff = new Date(when);
-  const [hour, minute] = DEFAULT_LATE_UNTIL.split(":").map(Number);
+  const [hour, minute] = (LATE_UNTIL_RE.test(String(lateUntil)) ? lateUntil : DEFAULT_LATE_UNTIL).split(":").map(Number);
   cutoff.setHours(hour, minute, 0, 0);
   return cutoff;
 };
@@ -402,7 +428,7 @@ async function readState() {
        FROM task_activity ORDER BY created_at ASC`
     ),
     pool.query(`SELECT to_char(day, 'YYYY-MM-DD') AS day FROM sheet_days ORDER BY day ASC`),
-    pool.query(`SELECT id, name FROM task_teams ORDER BY created_at ASC, name ASC`),
+    pool.query(`SELECT id, name, archived FROM task_teams ORDER BY created_at ASC, name ASC`),
     pool.query(`SELECT to_char(date, 'YYYY-MM-DD') AS date, name FROM public_holidays ORDER BY date ASC`),
     pool.query(`SELECT to_char(date, 'YYYY-MM-DD') AS date, reason FROM working_days ORDER BY date ASC`),
   ]);
@@ -419,7 +445,7 @@ async function readState() {
       teams: row.teams ?? [],
       active: row.active,
       joined: row.joined || undefined,
-      lateUntil: DEFAULT_LATE_UNTIL,
+      lateUntil: lateUntilOfRow(row),
       lateAllowed: false,
       officer: row.officer,
       mto: row.mto,
@@ -478,7 +504,7 @@ async function readState() {
       createdAt: new Date(row.created_at).toISOString(),
     })),
     sheetDays: sheetDays.rows.map((row) => row.day),
-    taskTeams: taskTeams.rows.map((row) => ({ id: row.id, name: row.name })),
+    taskTeams: taskTeams.rows.map((row) => ({ id: row.id, name: row.name, archived: Boolean(row.archived) })),
     publicHolidays: publicHolidays.rows.map((row) => ({ date: row.date, name: row.name })),
     workingDays: workingDays.rows.map((row) => ({ date: row.date, reason: row.reason })),
   };
@@ -645,9 +671,12 @@ app.post("/api/attendance/check-in", async (req, res) => {
     return;
   }
   const now = new Date();
-  const late = now.getTime() > lateCutoffAt(now).getTime();
   const date = localDate(now);
-  const person = await pool.query(`SELECT to_char(joined, 'YYYY-MM-DD') AS joined FROM people WHERE user_id = $1`, [userId]);
+  const person = await pool.query(
+    `SELECT late_until, to_char(joined, 'YYYY-MM-DD') AS joined FROM people WHERE user_id = $1`,
+    [userId]
+  );
+  const late = now.getTime() > lateCutoffAt(now, lateUntilOfRow(person.rows[0])).getTime();
   if (person.rows[0]?.joined && date < person.rows[0].joined) {
     res.status(400).json({ error: "Attendance cannot be recorded before your joining date." });
     return;
@@ -742,7 +771,7 @@ app.put("/api/attendance", async (req, res) => {
     return;
   }
   const person = await pool.query(
-    `SELECT user_id, to_char(joined, 'YYYY-MM-DD') AS joined FROM people WHERE user_id = $1`,
+    `SELECT user_id, late_until, to_char(joined, 'YYYY-MM-DD') AS joined FROM people WHERE user_id = $1`,
     [userId]
   );
   if (!person.rows[0]) {
@@ -760,7 +789,7 @@ app.put("/api/attendance", async (req, res) => {
   const late =
     date < localDate()
       ? Boolean(existing.rows[0]?.late)
-      : checkIn.getTime() > lateCutoffAt(checkIn).getTime();
+      : checkIn.getTime() > lateCutoffAt(checkIn, lateUntilOfRow(person.rows[0])).getTime();
   const worked = checkOut ? Math.max(0, Math.round((checkOut.getTime() - checkIn.getTime()) / 60000)) : null;
   await pool.query(
     `INSERT INTO attendance (user_id, date, check_in, check_out, late, worked_minutes)
@@ -881,7 +910,14 @@ app.post("/api/people", async (req, res) => {
       team = managerTeams[0];
     }
   }
-  const lateUntil = DEFAULT_LATE_UNTIL;
+  let lateUntil = DEFAULT_LATE_UNTIL;
+  if (role !== "admin" && body.lateUntil !== undefined && body.lateUntil !== null && body.lateUntil !== "") {
+    lateUntil = parseLateUntil(body.lateUntil);
+    if (!lateUntil) {
+      res.status(400).json({ error: `Choose a check-in time between ${LATE_UNTIL_MIN} and ${LATE_UNTIL_MAX}.` });
+      return;
+    }
+  }
   const lateAllowed = false;
   const mto = role !== "admin" && Boolean(body.mto);
   const workMode = role === "admin" ? null : body.workMode || null;
@@ -903,6 +939,10 @@ app.post("/api/people", async (req, res) => {
   }
   if (role !== "admin" && !team) {
     res.status(400).json({ error: "Choose a team." });
+    return;
+  }
+  if (role !== "admin" && (await unusableTeamIds(teams)).length) {
+    res.status(400).json({ error: "Choose a team from the team list." });
     return;
   }
   const numbers = await pool.query(`SELECT user_id FROM people WHERE user_id ~ '^PSS[0-9]+$'`);
@@ -992,7 +1032,8 @@ app.patch("/api/people/:userId", async (req, res) => {
       res.status(400).json({ error: "You cannot deactivate the account you are using." });
       return;
     }
-    const lateUntil = DEFAULT_LATE_UNTIL;
+    // Only an admin changes check-in times; everyone else keeps the stored value.
+    const lateUntil = lateUntilOfRow(person);
     const lateAllowed = false;
     const workMode = req.body.workMode === undefined ? person.work_mode : req.body.workMode || null;
     if (workMode !== null && workMode !== "wfh" && workMode !== "remote") {
@@ -1042,12 +1083,27 @@ app.patch("/api/people/:userId", async (req, res) => {
     res.status(400).json({ error: "A person must stay on at least one team." });
     return;
   }
+  if (role !== "admin") {
+    // Teams the person is already on may stay even if archived; new ones must be live teams.
+    const added = teams.filter((item) => !rowTeams(person).includes(item));
+    if ((await unusableTeamIds(added)).length) {
+      res.status(400).json({ error: "Choose a team from the team list." });
+      return;
+    }
+  }
   const active = req.body.active === undefined ? person.active : Boolean(req.body.active);
   if (active === false && who.user_id === userId) {
     res.status(400).json({ error: "You cannot deactivate the account you are using." });
     return;
   }
-  let lateUntil = DEFAULT_LATE_UNTIL;
+  let lateUntil = lateUntilOfRow(person);
+  if (req.body.lateUntil !== undefined) {
+    lateUntil = req.body.lateUntil === null || req.body.lateUntil === "" ? DEFAULT_LATE_UNTIL : parseLateUntil(req.body.lateUntil);
+    if (!lateUntil) {
+      res.status(400).json({ error: `Choose a check-in time between ${LATE_UNTIL_MIN} and ${LATE_UNTIL_MAX}.` });
+      return;
+    }
+  }
   let lateAllowed = false;
   let workMode = req.body.workMode === undefined ? person.work_mode : req.body.workMode || null;
   let officer = req.body.officer === undefined ? person.officer : Boolean(req.body.officer);
@@ -1110,6 +1166,35 @@ app.patch("/api/people/:userId", async (req, res) => {
     throw error;
   }
   res.json({ state: await readState() });
+});
+
+// Admin sets the late cutoff for several people at once. "09:30" (or empty) puts them back on the default.
+app.put("/api/check-in-times", async (req, res) => {
+  const who = await actor(req);
+  if (!who || who.role !== "admin") {
+    res.status(403).json({ error: "Only an admin can change check-in times." });
+    return;
+  }
+  const userIds = Array.isArray(req.body.userIds) ? [...new Set(req.body.userIds.map((id) => String(id)))] : [];
+  if (!userIds.length) {
+    res.status(400).json({ error: "Choose at least one person." });
+    return;
+  }
+  const raw = req.body.lateUntil;
+  const lateUntil = raw === null || raw === undefined || raw === "" ? DEFAULT_LATE_UNTIL : parseLateUntil(raw);
+  if (!lateUntil) {
+    res.status(400).json({ error: `Choose a check-in time between ${LATE_UNTIL_MIN} and ${LATE_UNTIL_MAX}.` });
+    return;
+  }
+  const updated = await pool.query(
+    `UPDATE people SET late_until = $2 WHERE user_id = ANY($1::text[]) AND role <> 'admin'`,
+    [userIds, lateUntil]
+  );
+  if (!updated.rowCount) {
+    res.status(404).json({ error: "None of those people can have a check-in time." });
+    return;
+  }
+  res.json({ state: await readState(), updated: updated.rowCount });
 });
 
 app.delete("/api/people/:userId", async (req, res) => {
@@ -1576,29 +1661,192 @@ app.post("/api/tasks/:id/comments", async (req, res) => {
   res.json({ state: await readState() });
 });
 
+// --- Teams -------------------------------------------------------------------------------------
+// One list (task_teams) holds every team. Admin and HR create teams, rename or archive them, and
+// set who is on them. Membership lives in people.teams (primary team in people.team).
+
+const canManageTeams = (row) => Boolean(row) && (row.role === "admin" || row.role === "hr");
+
+const teamNameError = (name) => {
+  if (name.length < 2) return "Enter a team name.";
+  if (name.length > 60) return "Team names can be 60 characters at most.";
+  return null;
+};
+
+/** Creates a team, or returns the existing one with that name. An archived one is brought back. */
+async function createTeamRow(name, addedBy) {
+  const existing = await pool.query(`SELECT id, archived FROM task_teams WHERE lower(name) = lower($1)`, [name]);
+  if (existing.rowCount) {
+    if (existing.rows[0].archived) {
+      await pool.query(`UPDATE task_teams SET archived = FALSE WHERE id = $1`, [existing.rows[0].id]);
+    }
+    return { id: existing.rows[0].id, created: false };
+  }
+  const id = await uniqueTaskTeamId(name);
+  await pool.query(`INSERT INTO task_teams (id, name, added_by) VALUES ($1, $2, $3)`, [id, name, addedBy]);
+  return { id, created: true };
+}
+
+/** Team ids from `ids` that are unknown or archived. */
+async function unusableTeamIds(ids) {
+  const wanted = [...new Set((ids ?? []).filter(Boolean).map(String))];
+  if (!wanted.length) return [];
+  const found = await pool.query(`SELECT id FROM task_teams WHERE id = ANY($1::text[]) AND archived = FALSE`, [wanted]);
+  const ok = new Set(found.rows.map((row) => row.id));
+  return wanted.filter((id) => !ok.has(id));
+}
+
 app.post("/api/tasks/teams", async (req, res) => {
   const who = await actor(req);
   if (!who || who.role !== "admin") {
     res.status(403).json({ error: "Only the admin adds team names." });
     return;
   }
-  const name = String(req.body.name || "").trim();
-  if (name.length < 2) {
-    res.status(400).json({ error: "Enter a team name." });
+  const name = String(req.body.name || "").trim().replace(/\s+/g, " ");
+  const problem = teamNameError(name);
+  if (problem) {
+    res.status(400).json({ error: problem });
     return;
   }
-  if (name.length > 60) {
-    res.status(400).json({ error: "Team names can be 60 characters at most." });
+  const team = await createTeamRow(name, who.user_id);
+  res.json({ state: await readState(), teamId: team.id });
+});
+
+app.post("/api/teams", async (req, res) => {
+  const who = await actor(req);
+  if (!canManageTeams(who)) {
+    res.status(403).json({ error: "Only an admin or HR can create teams." });
     return;
   }
-  const existing = await pool.query(`SELECT id FROM task_teams WHERE lower(name) = lower($1)`, [name]);
-  if (existing.rowCount) {
-    res.json({ state: await readState(), teamId: existing.rows[0].id });
+  const name = String(req.body.name || "").trim().replace(/\s+/g, " ");
+  const problem = teamNameError(name);
+  if (problem) {
+    res.status(400).json({ error: problem });
     return;
   }
-  const id = await uniqueTaskTeamId(name);
-  await pool.query(`INSERT INTO task_teams (id, name, added_by) VALUES ($1, $2, $3)`, [id, name, who.user_id]);
-  res.json({ state: await readState(), teamId: id });
+  const existing = await pool.query(`SELECT archived FROM task_teams WHERE lower(name) = lower($1)`, [name]);
+  if (existing.rowCount && !existing.rows[0].archived) {
+    res.status(400).json({ error: "A team with that name already exists." });
+    return;
+  }
+  const team = await createTeamRow(name, who.user_id);
+  res.json({ state: await readState(), teamId: team.id, created: team.created });
+});
+
+app.patch("/api/teams/:id", async (req, res) => {
+  const who = await actor(req);
+  if (!canManageTeams(who)) {
+    res.status(403).json({ error: "Only an admin or HR can change teams." });
+    return;
+  }
+  const id = req.params.id;
+  const current = await pool.query(`SELECT id, name, archived FROM task_teams WHERE id = $1`, [id]);
+  const team = current.rows[0];
+  if (!team) {
+    res.status(404).json({ error: "Team not found." });
+    return;
+  }
+  let name = team.name;
+  if (req.body.name !== undefined) {
+    name = String(req.body.name || "").trim().replace(/\s+/g, " ");
+    const problem = teamNameError(name);
+    if (problem) {
+      res.status(400).json({ error: problem });
+      return;
+    }
+    const clash = await pool.query(`SELECT 1 FROM task_teams WHERE lower(name) = lower($1) AND id <> $2`, [name, id]);
+    if (clash.rowCount) {
+      res.status(400).json({ error: "Another team already has that name." });
+      return;
+    }
+  }
+  const archived = req.body.archived === undefined ? team.archived : Boolean(req.body.archived);
+  if (archived && !team.archived) {
+    const members = await pool.query(
+      `SELECT name FROM people WHERE active = TRUE AND role <> 'admin' AND $1 = ANY(teams) ORDER BY name`,
+      [id]
+    );
+    if (members.rowCount) {
+      res.status(400).json({
+        error: `Move everyone off this team before archiving it (${members.rowCount} still on it: ${members.rows
+          .slice(0, 5)
+          .map((row) => row.name)
+          .join(", ")}${members.rowCount > 5 ? ", …" : ""}).`,
+      });
+      return;
+    }
+  }
+  await pool.query(`UPDATE task_teams SET name = $2, archived = $3 WHERE id = $1`, [id, name, archived]);
+  res.json({ state: await readState() });
+});
+
+// Sets a team's full member list. People not listed are taken off it.
+app.put("/api/teams/:id/members", async (req, res) => {
+  const who = await actor(req);
+  if (!canManageTeams(who)) {
+    res.status(403).json({ error: "Only an admin or HR can change team members." });
+    return;
+  }
+  const id = req.params.id;
+  const current = await pool.query(`SELECT id, archived FROM task_teams WHERE id = $1`, [id]);
+  const team = current.rows[0];
+  if (!team) {
+    res.status(404).json({ error: "Team not found." });
+    return;
+  }
+  if (!Array.isArray(req.body.userIds)) {
+    res.status(400).json({ error: "Send the list of members." });
+    return;
+  }
+  const wanted = new Set(req.body.userIds.map((userId) => String(userId)));
+  if (team.archived && wanted.size) {
+    res.status(400).json({ error: "This team is archived. Restore it before adding people." });
+    return;
+  }
+  const result = await pool.query(`SELECT user_id, name, role, active, team, teams FROM people WHERE role NOT IN ('admin', 'hr')`);
+  const people = result.rows;
+  const unknown = [...wanted].filter((userId) => !people.some((row) => row.user_id === userId));
+  if (unknown.length) {
+    res.status(400).json({ error: `These people cannot be put on a team: ${unknown.join(", ")}.` });
+    return;
+  }
+  const changes = [];
+  const stranded = [];
+  for (const row of people) {
+    const teams = rowTeams(row);
+    const has = teams.includes(id);
+    const add = wanted.has(row.user_id) && !has;
+    const remove = !wanted.has(row.user_id) && has;
+    if (!add && !remove) continue;
+    if (add && row.active === false) continue;
+    const next = add ? [...teams, id] : teams.filter((item) => item !== id);
+    if (!next.length) {
+      stranded.push(row.name);
+      continue;
+    }
+    const primary = next.includes(row.team) ? row.team : next[0];
+    changes.push([row.user_id, primary, next]);
+  }
+  if (stranded.length) {
+    res.status(400).json({
+      error: `Every person needs at least one team. Add these people to another team first: ${stranded.join(", ")}.`,
+    });
+    return;
+  }
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    for (const [userId, primary, teams] of changes) {
+      await client.query(`UPDATE people SET team = $2, teams = $3 WHERE user_id = $1`, [userId, primary, teams]);
+    }
+    await client.query("COMMIT");
+  } catch (error) {
+    await client.query("ROLLBACK");
+    throw error;
+  } finally {
+    client.release();
+  }
+  res.json({ state: await readState(), changed: changes.length });
 });
 
 const isValidSheetDay = (day) => DATE_RE.test(day) && !Number.isNaN(new Date(`${day}T00:00:00`).getTime());

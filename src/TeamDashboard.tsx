@@ -201,7 +201,7 @@ export function TeamDashboard({ lead }: { lead: Person }) {
   return (
     <>
       <p className="muted">
-        {todayLabel}. People who report to you{teamLabel ? ` · ${teamLabel}` : ""}. Click a count or a chart to see who it includes. Check-ins after 9:30 AM are late.
+        {todayLabel}. People who report to you{teamLabel ? ` · ${teamLabel}` : ""}. Click a count or a chart to see who it includes. Check-ins after a person’s check-in time (9:30 AM unless set otherwise) are late.
       </p>
 
       <div className="dash-stats">

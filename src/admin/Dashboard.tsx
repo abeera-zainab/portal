@@ -18,7 +18,6 @@ import { AttendanceCard } from "../AttendanceCard";
 import { ATTENDANCE_BARS, PeriodChart } from "../PeriodChart";
 import { TaskOverviewCard } from "../tasks/TaskCards";
 import {
-  TEAMS,
   attendanceHref,
   attendanceStatus,
   isOnLeave,
@@ -27,6 +26,7 @@ import {
   personTeams,
   roleTags,
   teamName,
+  teamCatalog,
   todayKey,
   useDatabase,
   useSession,
@@ -127,7 +127,8 @@ export function Dashboard({ variant = "admin" }: { variant?: "admin" | "hr" }) {
       { name: "Absent", value: today.notIn, color: MUTED, kind: "not_in" as Kind },
     ];
 
-    const byTeam = TEAMS.map((team) => {
+    const teamList = teamCatalog(db);
+    const byTeam = teamList.map((team) => {
       const members = staff.filter((person) => personTeams(person).includes(team.id));
       const counts = { onTime: 0, late: 0, leave: 0, notIn: 0 };
       for (const person of members) {
@@ -170,7 +171,7 @@ export function Dashboard({ variant = "admin" }: { variant?: "admin" | "hr" }) {
       notIn: today.notIn,
       pending: db.leave.filter((request) => request.status === "pending").length,
       teamTotal: staff.length,
-      teams: TEAMS.map((team) => ({
+      teams: teamList.map((team) => ({
         id: team.id,
         name: team.name,
         count: staff.filter((person) => personTeams(person).includes(team.id)).length,
@@ -253,7 +254,7 @@ export function Dashboard({ variant = "admin" }: { variant?: "admin" | "hr" }) {
           <h1>Dashboard</h1>
           {marking && !viewer ? null : (
             <p className="muted">
-              Attendance is counted from each person’s joining date. Check-ins after 9:30 AM are late.
+              Attendance is counted from each person’s joining date. Check-ins after a person’s check-in time (9:30 AM unless set otherwise) are late.
             </p>
           )}
         </div>

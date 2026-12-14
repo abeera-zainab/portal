@@ -4,19 +4,12 @@ import { Link, Navigate, Route, Routes } from "react-router-dom";
 import { AccountSettings } from "../AccountSettings";
 import { AccountSettingsButton, CalendarIcon, DashboardIcon, LeaveIcon, ReportIcon, SideLink, TeamIcon } from "../ShellChrome";
 import {
-  TEAMS,
   attendanceHref,
-  attendanceStatus,
-  dayStatusClass,
-  dayStatusLabel,
   canGrantLeave,
   grantLeave,
   isHrPss,
   isPersonActive,
-  lateUntilOf,
   logout,
-  personTeams,
-  todayKey,
   useDatabase,
   useSession,
 } from "../store";
@@ -24,6 +17,7 @@ import { AttendanceList } from "./AttendanceList";
 import { AttendanceReport } from "./AttendanceReport";
 import { Dashboard } from "./Dashboard";
 import { HolidayManagement } from "./HolidayManagement";
+import { TeamManagement } from "./TeamManagement";
 
 export function HrShell() {
   const session = useSession();
@@ -85,7 +79,7 @@ export function HrShell() {
             <Route path="/dashboard" element={<Dashboard variant="hr" />} />
             <Route path="/attendance" element={<AttendanceList />} />
             <Route path="/attendance/:userId" element={<AttendanceReport />} />
-            <Route path="/teams" element={<HrTeams />} />
+            <Route path="/teams" element={<TeamManagement />} />
             <Route path="/holidays" element={<HolidayManagement />} />
             {grant ? <Route path="/leave" element={<GrantLeave />} /> : null}
             <Route path="/account" element={<AccountSettings person={session} />} />
@@ -94,80 +88,6 @@ export function HrShell() {
         </div>
       </div>
     </div>
-  );
-}
-
-function HrTeams() {
-  const db = useDatabase();
-  const staff = db.people.filter((person) => person.role !== "hr" && person.role !== "admin");
-
-  return (
-    <section className="manage">
-      <div className="manage-head">
-        <div>
-          <h1>Teams</h1>
-          <p className="muted">Today’s status for every person on each team. Check-ins after 9:30 AM are late.</p>
-        </div>
-      </div>
-      {TEAMS.map((team) => {
-        const members = staff
-          .filter((person) => personTeams(person).includes(team.id))
-          .sort((a, b) => a.name.localeCompare(b.name));
-        return (
-          <article key={team.id} className="card">
-            <h2>{team.name}</h2>
-            <table>
-              <thead>
-                <tr>
-                  <th>Person</th>
-                  <th>User ID</th>
-                  <th>Today</th>
-                </tr>
-              </thead>
-              <tbody>
-                {members.length === 0 ? (
-                  <tr>
-                    <td colSpan={3}>No one is on this team.</td>
-                  </tr>
-                ) : (
-                  members.map((person) => {
-                    const beforeJoin = Boolean(person.joined && todayKey() < person.joined);
-                    const status = attendanceStatus(
-                      person.userId,
-                      db.attendance,
-                      db.leave,
-                      new Date(),
-                      lateUntilOf(person),
-                      db.publicHolidays,
-                      db.workingDays
-                    );
-                    return (
-                      <tr key={person.userId}>
-                        <td>
-                          <Link className="name-btn" to={attendanceHref(person.userId, "teams")}>
-                            {person.name}
-                          </Link>
-                        </td>
-                        <td>{person.userId}</td>
-                        <td>
-                          {beforeJoin ? (
-                            <span className="muted">Not joined</span>
-                          ) : status === "weekend" ? (
-                            "—"
-                          ) : (
-                            <span className={dayStatusClass(status)}>{dayStatusLabel(status, "Absent")}</span>
-                          )}
-                        </td>
-                      </tr>
-                    );
-                  })
-                )}
-              </tbody>
-            </table>
-          </article>
-        );
-      })}
-    </section>
   );
 }
 

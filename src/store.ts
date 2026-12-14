@@ -10,6 +10,7 @@ import type {
   TaskCommentKind,
   TaskPriority,
   TaskStatus,
+  TaskTeam,
   TeamId,
   WorkMode,
   PublicHoliday,
@@ -20,19 +21,38 @@ export type { LateUntil, PublicHoliday, WorkingDay };
 
 export const DEFAULT_LATE_UNTIL: LateUntil = "09:30";
 
-export const normalizeLateUntil = (_value: unknown, _lateAllowed = false): LateUntil => DEFAULT_LATE_UNTIL;
+/** Earliest and latest check-in time an admin can set (the server checks the same range). */
+export const LATE_UNTIL_MIN = "06:00";
+export const LATE_UNTIL_MAX = "14:00";
 
-export const lateUntilOf = (_person: Pick<Person, "lateUntil" | "lateAllowed"> | null | undefined): LateUntil =>
-  DEFAULT_LATE_UNTIL;
+const LATE_UNTIL_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
 
-export const lateCutoffFor = (date: Date, _lateUntil: LateUntil = DEFAULT_LATE_UNTIL) => {
+export const normalizeLateUntil = (value: unknown, _lateAllowed = false): LateUntil =>
+  typeof value === "string" && LATE_UNTIL_RE.test(value) ? value : DEFAULT_LATE_UNTIL;
+
+/** The time after which this person's check-in counts as late. */
+export const lateUntilOf = (person: Pick<Person, "lateUntil" | "lateAllowed"> | null | undefined): LateUntil =>
+  normalizeLateUntil(person?.lateUntil);
+
+export const hasCustomLateUntil = (person: Pick<Person, "lateUntil"> | null | undefined) =>
+  lateUntilOf(person) !== DEFAULT_LATE_UNTIL;
+
+/** "09:30" → "9:30 AM". */
+export const formatLateUntil = (value: LateUntil) => {
+  const [hour, minute] = normalizeLateUntil(value).split(":").map(Number);
+  const suffix = hour >= 12 ? "PM" : "AM";
+  return `${hour % 12 || 12}:${String(minute).padStart(2, "0")} ${suffix}`;
+};
+
+export const lateCutoffFor = (date: Date, lateUntil: LateUntil = DEFAULT_LATE_UNTIL) => {
   const cutoff = new Date(date);
-  const [hour, minute] = DEFAULT_LATE_UNTIL.split(":").map(Number);
+  const [hour, minute] = normalizeLateUntil(lateUntil).split(":").map(Number);
   cutoff.setHours(hour, minute, 0, 0);
   return cutoff;
 };
 
-export const TEAMS: { id: TeamId; name: string }[] = [
+/** Used only if the server sends no teams at all. The real list is db.taskTeams. */
+const FALLBACK_TEAMS: TaskTeam[] = [
   { id: "offensive", name: "Offensive" },
   { id: "defensive", name: "Defensive" },
   { id: "ops", name: "INT" },
@@ -150,12 +170,21 @@ export const useSession = () => {
   return db.people.find((person) => person.userId === userId) ?? null;
 };
 
+/** Every team, archived ones included (for labels on old records). */
+export const allTeams = (db: Database = database): TaskTeam[] => (db.taskTeams?.length ? db.taskTeams : FALLBACK_TEAMS);
+
+/** Teams people can be put on: every team that is not archived. */
+export const teamCatalog = (db: Database = database): TaskTeam[] => allTeams(db).filter((team) => !team.archived);
+
+/** The current team list, kept up to date as the database changes. */
+export const useTeams = () => teamCatalog(useDatabase());
+
 export const teamName = (team: TeamId | null) =>
-  TEAMS.find((item) => item.id === team)?.name ?? "No team";
+  team ? allTeams().find((item) => item.id === team)?.name ?? team : "No team";
 
 export const taskTeamLabel = (id: string | null | undefined, teams: { id: string; name: string }[] = []) => {
   if (!id) return "No team";
-  return teams.find((item) => item.id === id)?.name ?? TEAMS.find((item) => item.id === id)?.name ?? id;
+  return teams.find((item) => item.id === id)?.name ?? allTeams().find((item) => item.id === id)?.name ?? id;
 };
 
 export const isOfficer = (person: Person) => person.role === "officer" || Boolean(person.officer);
@@ -190,11 +219,11 @@ export const roleTags = (person: Person): { id: string; label: string }[] => {
 export const personTeams = (person: Person): TeamId[] =>
   person.teams?.length ? person.teams : person.team ? [person.team] : [];
 
-/** Default team for a task: the assignee's first team in TEAMS order. */
+/** Default team for a task: the assignee's first team in team-list order. */
 export const defaultTaskTeam = (assignee: Person | undefined): TeamId | null => {
   if (!assignee) return null;
   const teams = personTeams(assignee);
-  return TEAMS.find((team) => teams.includes(team.id))?.id ?? null;
+  return allTeams().find((team) => teams.includes(team.id))?.id ?? teams[0] ?? null;
 };
 
 /** Team a task is filed under: the one chosen on the task, else the assignee's first team. */
@@ -277,8 +306,9 @@ export const todayKey = (date = new Date()) => {
   return `${date.getFullYear()}-${month}-${day}`;
 };
 
-export const isLateCheckIn = (date: Date, _lateUntil: LateUntil | boolean = DEFAULT_LATE_UNTIL) => {
-  return date.getTime() > lateCutoffFor(date, DEFAULT_LATE_UNTIL).getTime();
+export const isLateCheckIn = (date: Date, lateUntil: LateUntil | boolean = DEFAULT_LATE_UNTIL) => {
+  const cutoff = typeof lateUntil === "string" ? lateUntil : DEFAULT_LATE_UNTIL;
+  return date.getTime() > lateCutoffFor(date, cutoff).getTime();
 };
 
 export const isOnLeave = (userId: string, leave: Database["leave"], day = todayKey()) =>
@@ -308,7 +338,7 @@ export const attendanceStatus = (
   attendance: Database["attendance"],
   leave: Database["leave"],
   now = new Date(),
-  _lateUntil: LateUntil | boolean = DEFAULT_LATE_UNTIL,
+  lateUntil: LateUntil | boolean = DEFAULT_LATE_UNTIL,
   publicHolidays: Database["publicHolidays"] = database.publicHolidays,
   workingDays: Database["workingDays"] = database.workingDays
 ): DayStatus => {
@@ -317,7 +347,7 @@ export const attendanceStatus = (
   if (record?.markedPresent) return "on_time";
   if (record?.checkIn) {
     if (day < todayKey()) return record.late ? "late" : "on_time";
-    if (!isLateCheckIn(new Date(record.checkIn), DEFAULT_LATE_UNTIL)) return "on_time";
+    if (!isLateCheckIn(new Date(record.checkIn), lateUntil)) return "on_time";
     return "late";
   }
   if (isOnLeave(userId, leave, day)) return "leave";
@@ -531,6 +561,26 @@ export const addTaskTeam = async (name: string) => {
   return payload.teamId ?? "";
 };
 
+// Team management (admin and HR).
+
+export const canManageTeams = (person: Person | null) => Boolean(person && (person.role === "admin" || person.role === "hr"));
+
+export const teamMembers = (teamId: string, people: Person[]) =>
+  people.filter((person) => person.role !== "admin" && personTeams(person).includes(teamId));
+
+export const createTeam = async (name: string) => {
+  const payload = await mutate("/api/teams", "POST", { name });
+  return payload.teamId ?? "";
+};
+
+export const updateTeam = async (teamId: string, input: { name?: string; archived?: boolean }) => {
+  await mutate(`/api/teams/${encodeURIComponent(teamId)}`, "PATCH", input);
+};
+
+export const setTeamMembers = async (teamId: string, userIds: string[]) => {
+  await mutate(`/api/teams/${encodeURIComponent(teamId)}/members`, "PUT", { userIds });
+};
+
 export const canWriteResponse = (person: Person | null, task: Task, day: string, own?: TaskComment) =>
   canWriteTaskCell(person, task, "response", day, [], own);
 
@@ -596,6 +646,7 @@ export const createPerson = async (input: {
   team: TeamId | null;
   userId?: string;
   reportsTo?: string;
+  lateUntil?: LateUntil;
 }) => {
   await mutate("/api/people", "POST", input);
 };
@@ -656,6 +707,11 @@ export const setPersonTags = async (userId: string, tags: { officer: boolean; mt
     body.team = teams[0] ?? null;
   }
   await mutate(`/api/people/${encodeURIComponent(userId)}`, "PATCH", body);
+};
+
+/** Admin only: the time after which these people's check-ins count as late. */
+export const setCheckInTime = async (userIds: string[], lateUntil: LateUntil) => {
+  await mutate("/api/check-in-times", "PUT", { userIds, lateUntil });
 };
 
 export const setWorkMode = async (userId: string, workMode: WorkMode | null) => {

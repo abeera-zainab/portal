@@ -5,8 +5,10 @@ import {
   checkIn,
   checkOut,
   formatClock,
+  formatLateUntil,
   formatWorked,
   holidayFor,
+  lateUntilOf,
   minutesBetween,
   todayKey,
   useDatabase,
@@ -40,7 +42,9 @@ export function AttendanceCard({ person, heading = "Today" }: { person: Person; 
   const today = todayKey(now);
   const holiday = holidayFor(today, db.publicHolidays);
   const wkDay = workingDayFor(today, db.workingDays);
-  const status = attendanceStatus(person.userId, db.attendance, db.leave, now, undefined, db.publicHolidays, db.workingDays);
+  const lateUntil = lateUntilOf(person);
+  const lateNote = `Check-ins after ${formatLateUntil(lateUntil)} are late.`;
+  const status = attendanceStatus(person.userId, db.attendance, db.leave, now, lateUntil, db.publicHolidays, db.workingDays);
   const onLeave = status === "leave";
   const weekend = status === "weekend";
 
@@ -49,16 +53,16 @@ export function AttendanceCard({ person, heading = "Today" }: { person: Person; 
       <h2>{heading}</h2>
       <p className="muted">
         {holiday
-          ? `Today is a public holiday (${holiday.name}). You can still check in; check-ins after 9:30 AM are late.`
+          ? `Today is a public holiday (${holiday.name}). You can still check in. ${lateNote}`
           : wkDay
-          ? `Today is a working weekend day${wkDay.reason ? ` (${wkDay.reason})` : ""}. Check-ins after 9:30 AM are late.`
+          ? `Today is a working weekend day${wkDay.reason ? ` (${wkDay.reason})` : ""}. ${lateNote}`
           : weekend
-          ? "You can check in today. Check-ins after 9:30 AM are late."
+          ? `You can check in today. ${lateNote}`
           : beforeJoin
           ? `Attendance starts on ${person.joined}.`
           : onLeave
           ? "You are on approved leave today."
-          : "Check in any time. Check-ins after 9:30 AM are late."}
+          : `Check in any time. ${lateNote}`}
       </p>
       <div className="role-tags">
         {holiday ? <span className="badge holiday">{holiday.name}</span> : null}
