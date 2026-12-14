@@ -15,6 +15,7 @@ import {
   personTeams,
   setCheckInTime,
   setPersonRole,
+  teamName,
   togglePersonTeam,
   useDatabase,
   useSession,
@@ -427,17 +428,42 @@ function UserRow({
           "—"
         ) : (
           <div className="domain-list">
-            {teamList.map((team) => (
-              <button
-                key={team.id}
-                type="button"
-                className={teams.includes(team.id) ? "domain on" : "domain"}
-                onClick={() => onTeam(team.id)}
-                title={teams.includes(team.id) ? `Remove ${team.name}` : `Add ${team.name}`}
-              >
-                {team.name}
-              </button>
+            {teams.map((id) => (
+              <span key={id} className="domain on team-chip">
+                {teamName(id)}
+                {teams.length > 1 ? (
+                  <button
+                    type="button"
+                    className="team-chip-remove"
+                    onClick={() => onTeam(id)}
+                    title={`Remove from ${teamName(id)}`}
+                    aria-label={`Remove ${person.name} from ${teamName(id)}`}
+                  >
+                    ×
+                  </button>
+                ) : null}
+              </span>
             ))}
+            {teams.length === 0 ? <span className="muted">No team</span> : null}
+            {teamList.some((team) => !teams.includes(team.id)) ? (
+              <select
+                className="team-add"
+                value=""
+                aria-label={`Add ${person.name} to a team`}
+                onChange={(event) => {
+                  if (event.target.value) onTeam(event.target.value);
+                }}
+              >
+                <option value="">+ Add team</option>
+                {teamList
+                  .filter((team) => !teams.includes(team.id))
+                  .map((team) => (
+                    <option key={team.id} value={team.id}>
+                      {team.name}
+                    </option>
+                  ))}
+              </select>
+            ) : null}
           </div>
         )}
       </td>

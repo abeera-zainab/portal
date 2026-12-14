@@ -702,3 +702,7 @@ button.dash-hit.on { outline: 2px solid var(--green); }
 .member-name { flex: 1; }
 .member-teams { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; }
 .member-teams .domain { padding: 2px 9px; font-size: 12px; cursor: default; }
+.table-card .team-chip { display: inline-flex; align-items: center; gap: 4px; cursor: default; }
+.team-chip-remove { border: 0; background: transparent; color: inherit; padding: 0 0 0 2px; font-size: 14px; line-height: 1; cursor: pointer; opacity: 0.75; }
+.team-chip-remove:hover { opacity: 1; }
+.table-card select.team-add { padding: 2px 8px; font-size: 12px; border-radius: 999px; border-style: dashed; color: var(--muted); width: auto; }
